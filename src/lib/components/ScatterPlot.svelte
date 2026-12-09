@@ -225,7 +225,7 @@
 
 	.chart {
 		width: 100%;
-		height: 300px; /* Default */
-		flex: 1;
+		height: 300px; /* Fixed height for ECharts */
+		min-height: 300px;
 	}
 </style>

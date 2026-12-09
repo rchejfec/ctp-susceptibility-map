@@ -348,6 +348,7 @@
 	.chart-card {
 		/* Chart cards in two-column mode */
 		flex-shrink: 0;
+		min-height: 350px; /* Ensure charts have room to render */
 	}
 
 	.map-section {

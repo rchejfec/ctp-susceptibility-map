@@ -1,10 +1,13 @@
 import { a as store_get, h as head, u as unsubscribe_stores, e as ensure_array_like, c as attr_style, d as stringify, f as attr_class, g as attr, b as bind_props } from "./index.js";
-import { d as ssr_context, e as escape_html, g as getContext, a6 as setContext } from "./context.js";
-import { d as derived, w as writable } from "./index2.js";
+import { d as ssr_context, e as escape_html, g as getContext, a7 as fallback, a6 as setContext } from "./context.js";
+import { d as derived, w as writable } from "./exports.js";
 import "@sveltejs/kit/internal/server";
 import "clsx";
 import "maplibre-gl";
-import "d3";
+import "echarts";
+import "@sveltejs/kit/internal";
+import "./utils.js";
+import "./state.svelte.js";
 function onDestroy(fn) {
   /** @type {SSRContext} */
   ssr_context.r.on_destroy(fn);
@@ -903,7 +906,7 @@ function MapView($$renderer, $$props) {
       const dataLookup = new Map(store_get($$store_subs ??= {}, "$metricsData", metricsData).map((d) => [String(d[idField]), d]));
       store_get($$store_subs ??= {}, "$geoData", geoData).features.forEach((feature) => {
         const uid = feature.properties[idField];
-        const metric = dataLookup.get(uid);
+        const metric = dataLookup.get(String(uid));
         if (metric) {
           feature.properties = { ...feature.properties, ...metric };
         }
@@ -1346,55 +1349,53 @@ function SearchBar($$renderer, $$props) {
     if ($$store_subs) unsubscribe_stores($$store_subs);
   });
 }
+const getStores = () => {
+  const stores$1 = getContext("__svelte__");
+  return {
+    /** @type {typeof page} */
+    page: {
+      subscribe: stores$1.page.subscribe
+    },
+    /** @type {typeof navigating} */
+    navigating: {
+      subscribe: stores$1.navigating.subscribe
+    },
+    /** @type {typeof updated} */
+    updated: stores$1.updated
+  };
+};
+const page = {
+  subscribe(fn) {
+    const store = getStores().page;
+    return store.subscribe(fn);
+  }
+};
 function BarChart($$renderer, $$props) {
   $$renderer.component(($$renderer2) => {
     var $$store_subs;
     const chartConfig = mapConfig.charts?.barChart || {};
     chartConfig.height || 300;
+    onDestroy(() => {
+    });
+    store_get($$store_subs ??= {}, "$page", page).data.aggregatedBars || {};
     $$renderer2.push(`<div class="bar-chart-container svelte-bfv9dl"><h3 class="chart-title svelte-bfv9dl">${escape_html(
       /**
-       * Map metric ID to score column name
+       * Update chart with pre-aggregated data
        */
-      /**
-       * Aggregate data with share calculation by category (for stacked bars)
-       */
-      // Group by province to calculate total PT labour force
-      // Total labour force in this province
-      // For each category (3, 4, 5), calculate share
-      // Filter CDs with this exact score
-      // Sum labour force for this category
-      // Calculate share: category labour force / total PT labour force
-      // Percentage (0-1 scale)
-      // Total share for sorting
-      // All items for highlighting
-      // Sort by total share
-      // Check if we should use stacked aggregation
-      // Sort
-      // Clear existing
-      // Create SVG
-      // Aggregate data
-      // Scales
-      // Axes
-      // Render bars (stacked or simple)
-      /**
-       * Render simple (non-stacked) bars
-       */
-      // Labels
-      /**
-       * Render stacked bars by category
-       */
-      /**
-       * Handle mouseover for stacked bar segments
-       */
-      // Highlight segment
-      // Highlight bar
-      // Reset bar color
-      // Could implement filtering by clicking a bar
-      // Don't override selection highlight with hover
-      // Reset all bars
-      // Highlight bars that contain highlighted regions
-      // Find which province contains this region
-      // Highlight the bar for this province (red)
+      // Get pre-aggregated data for this metric
+      // Extract province names for Y-axis
+      // Build stacked series from segments
+      // Get unique category IDs from the data
+      // Sort categories in descending order (5, 4, 3, ...)
+      // Create a series for each category
+      // Find the segment for this category
+      // Get category label from first occurrence
+      // Find indices of provinces that contain highlighted census divisions
+      // Check all segments for matching item IDs
+      // Highlight matching bars across all series
+      // Handle Resize
+      // Event Listeners
+      // Initial Render
       store_get($$store_subs ??= {}, "$currentMetricConfig", currentMetricConfig)?.label || "Metric"
     )} ${escape_html(chartConfig.title || "")}</h3> <div class="chart svelte-bfv9dl"></div></div>`);
     if ($$store_subs) unsubscribe_stores($$store_subs);
@@ -1404,20 +1405,19 @@ function ScatterPlot($$renderer, $$props) {
   $$renderer.component(($$renderer2) => {
     const chartConfig = mapConfig.charts?.scatterChart || {};
     chartConfig.height || 300;
+    onDestroy(() => {
+    });
     $$renderer2.push(`<div class="scatter-plot-container svelte-1u9tyqd"><h3 class="chart-title svelte-1u9tyqd">${escape_html(
-      // Clear existing
-      // Create SVG
-      // Filter data with valid values
-      // Use metric-specific scatterYColumn if available (for dynamic Y-axis)
-      // Scales
-      // Axes
-      // Axis labels
-      // Create tooltip
-      // Points
-      // Reset all points
-      // Highlight specific points
-      // Selected point (distinct from highlight)
-      // Cleanup tooltip on unmount
+      // ECharts dispatchAction 'highlight' works by dataIndex or name.
+      // We have IDs in the data. We need to find the data indices.
+      // This might be slow for large datasets if we search every time.
+      // Optimization: Store a map of id -> dataIndex?
+      // option.series[0].data contains the data
+      // But getOption might return the merged option, checking if 'data' is available
+      // It's safer to use the data we passed in updateChart, but that's local scope.
+      // Let's rely on internal model if possible, or just search.
+      // Accessing series data from model:
+      // Interactions
       chartConfig.title || "Scatter Plot"
     )}</h3> <div class="chart svelte-1u9tyqd"></div></div>`);
   });
@@ -1427,6 +1427,7 @@ function MapPage($$renderer, $$props) {
     let fullConfig, metricSwitcherEnabled, searchBarEnabled, provinceFilterEnabled, legendEnabled, infoCardEnabled, layoutMode, isTwoColumnMode, infoCardInSidebar, showRow2, row2Components, row2GridTemplate, barChartEnabled, scatterChartEnabled;
     let config = $$props["config"];
     let data = $$props["data"];
+    let mapComponent = fallback($$props["mapComponent"], MapView);
     const configStore = writable(fullConfig);
     setContext("mapConfig", configStore);
     if (data?.error) {
@@ -1470,8 +1471,8 @@ function MapPage($$renderer, $$props) {
     $$renderer2.push(`<!--]--></header> `);
     if (isTwoColumnMode) {
       $$renderer2.push("<!--[-->");
-      $$renderer2.push(`<div class="two-column-grid svelte-wtltl5"><div class="map-section svelte-wtltl5">`);
-      MapView($$renderer2);
+      $$renderer2.push(`<div class="two-column-grid svelte-wtltl5"><div class="map-section svelte-wtltl5"><!---->`);
+      mapComponent?.($$renderer2, {});
       $$renderer2.push(`<!----> `);
       if (legendEnabled) {
         $$renderer2.push("<!--[-->");
@@ -1546,8 +1547,8 @@ function MapPage($$renderer, $$props) {
       $$renderer2.push(`<!--]--></div></div>`);
     } else {
       $$renderer2.push("<!--[!-->");
-      $$renderer2.push(`<div class="main-grid svelte-wtltl5"><div class="map-section svelte-wtltl5">`);
-      MapView($$renderer2);
+      $$renderer2.push(`<div class="main-grid svelte-wtltl5"><div class="map-section svelte-wtltl5"><!---->`);
+      mapComponent?.($$renderer2, {});
       $$renderer2.push(`<!----> `);
       if (legendEnabled) {
         $$renderer2.push("<!--[-->");
@@ -1638,10 +1639,11 @@ function MapPage($$renderer, $$props) {
       $$renderer2.push(`<!--]-->`);
     }
     $$renderer2.push(`<!--]--></div>`);
-    bind_props($$props, { config, data });
+    bind_props($$props, { config, data, mapComponent });
   });
 }
 export {
   MapPage as M,
-  mapConfig as m
+  mapConfig as m,
+  onDestroy as o
 };

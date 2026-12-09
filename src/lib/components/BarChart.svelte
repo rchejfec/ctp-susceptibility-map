@@ -2,7 +2,6 @@
 	import { onMount, onDestroy } from 'svelte';
 	import * as echarts from 'echarts';
 	import {
-		filteredMetrics,
 		currentMetricConfig,
 		highlightRegions,
 		clearHighlights,
@@ -10,11 +9,13 @@
 		highlightedRegions
 	} from '$lib/stores/mapStore.js';
 	import { mapConfig } from '$lib/mapConfig.js';
+	import { page } from '$app/stores';
 
 	/**
 	 * Bar Chart Component (Apache ECharts version)
 	 *
-	 * Horizontal or vertical bar chart with aggregated data
+	 * Renders pre-aggregated bar chart data
+	 * Aggregation is done in Python scripts, not client-side
 	 * Supports linked highlighting with map
 	 */
 
@@ -25,12 +26,15 @@
 	let myChart;
 	let resizeObserver;
 
-	// Aggregated data storage for interaction mapping
+	// Current aggregated data for interaction mapping
 	let currentAggregatedData = [];
 
+	// Get pre-aggregated data from page data
+	$: aggregatedBars = $page.data.aggregatedBars || {};
+
 	// Reactive statements
-	$: if (myChart && $filteredMetrics && $currentMetricConfig) {
-		updateChart($filteredMetrics, $currentMetricConfig);
+	$: if (myChart && $currentMetricConfig && aggregatedBars) {
+		updateChart($currentMetricConfig);
 	}
 
 	$: if (myChart && $highlightedRegions) {
@@ -40,7 +44,6 @@
 	$: if (myChart && $selectedRegion) {
 		handleExternalSelection($selectedRegion);
 	} else if (myChart && !$selectedRegion) {
-		// Clear selection effect if needed
 		myChart.dispatchAction({
 			type: 'downplay',
 			seriesIndex: 'all',
@@ -49,204 +52,74 @@
 	}
 
 	/**
-	 * Map metric ID to score column name
+	 * Update chart with pre-aggregated data
 	 */
-	function getScoreField(metricId) {
-		const mapping = {
-			import_susceptibility: 'IS',
-			manufacturing_susceptibility: 'MS',
-			fossil_fuel_susceptibility: 'FS',
-			top_score: 'Top_Score'
-		};
-		return mapping[metricId] || 'Top_Score';
-	}
+	function updateChart(metricConfig) {
+		// Get pre-aggregated data for this metric
+		const aggregated = aggregatedBars[metricConfig.id] || [];
 
-	/**
-	 * Aggregate data with share calculation by category (for stacked bars)
-	 */
-	function aggregateDataStacked(data, config) {
-		const groupBy = chartConfig.groupBy;
-		const aggColumn = chartConfig.aggregateColumn;
-		const scoreField = getScoreField(config.id);
-
-		// Group by province
-		const provinceGroups = {};
-		data.forEach((d) => {
-			const key = d[groupBy];
-			if (!provinceGroups[key]) provinceGroups[key] = [];
-			provinceGroups[key].push(d);
-		});
-
-		const aggregated = [];
-
-		Object.entries(provinceGroups).forEach(([provinceName, provinceData]) => {
-			// Total labour force in this province
-			const totalLabourForce = provinceData.reduce((sum, d) => {
-				const val = d[aggColumn];
-				return sum + (val != null && !isNaN(val) ? val : 0);
-			}, 0);
-
-			const categoryData = {};
-			let totalShare = 0;
-
-			// For each category (3, 4, 5), calculate share
-			[3, 4, 5].forEach((category) => {
-				// Filter CDs with this exact score
-				const categoryRows = provinceData.filter((d) => d[scoreField] === category);
-
-				// Sum labour force for this category
-				const categoryLabourForce = categoryRows.reduce((sum, d) => {
-					const val = d[aggColumn];
-					return sum + (val != null && !isNaN(val) ? val : 0);
-				}, 0);
-
-				// Calculate share: category labour force / total PT labour force
-				const share = totalLabourForce > 0 ? categoryLabourForce / totalLabourForce : 0;
-
-				categoryData[category] = {
-					value: share,
-					items: categoryRows
-				};
-
-				totalShare += share;
-			});
-
-			aggregated.push({
-				group: provinceName,
-				totalValue: totalShare, // For sorting
-				categories: categoryData,
-				allItemIds: provinceData.map((d) => d[mapConfig.fields.metrics.idField])
-			});
-		});
-
-		// Sort
-		if (chartConfig.sort === 'descending') {
-			aggregated.sort((a, b) => b.totalValue - a.totalValue);
-		} else if (chartConfig.sort === 'ascending') {
-			aggregated.sort((a, b) => a.totalValue - b.totalValue);
-		}
-
-		return aggregated;
-	}
-
-	function aggregateDataSimple(data, config) {
-		const groupBy = chartConfig.groupBy;
-		const aggColumn = config.column;
-		const aggFunction = chartConfig.aggregateFunction || 'sum';
-
-		const groups = {};
-		data.forEach((d) => {
-			const key = d[groupBy];
-			if (!groups[key]) groups[key] = [];
-			groups[key].push(d);
-		});
-
-		const aggregated = [];
-		Object.entries(groups).forEach(([key, values]) => {
-			let aggValue;
-			const numericValues = values
-				.map((d) => d[aggColumn])
-				.filter((v) => v != null && !isNaN(v));
-
-			if (aggFunction === 'sum') {
-				aggValue = numericValues.reduce((a, b) => a + b, 0);
-			} else if (aggFunction === 'mean') {
-				aggValue = numericValues.length
-					? numericValues.reduce((a, b) => a + b, 0) / numericValues.length
-					: 0;
-			} else if (aggFunction === 'median') {
-				// simple median implementation
-				const sorted = numericValues.sort((a, b) => a - b);
-				const mid = Math.floor(sorted.length / 2);
-				aggValue =
-					sorted.length % 2 !== 0 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-			} else if (aggFunction === 'count') {
-				aggValue = values.length;
-			}
-
-			aggregated.push({
-				group: key,
-				value: aggValue,
-				items: values,
-				allItemIds: values.map((d) => d[mapConfig.fields.metrics.idField])
-			});
-		});
-
-		// Sort
-		if (chartConfig.sort === 'ascending') {
-			aggregated.sort((a, b) => a.value - b.value);
-		} else if (chartConfig.sort === 'descending') {
-			aggregated.sort((a, b) => b.value - a.value);
-		}
-
-		return aggregated;
-	}
-
-	function updateChart(data, metricConfig) {
-		const isStacked =
-			chartConfig.stacked && chartConfig.aggregateFunction === 'share_by_category';
-
-		let aggregated;
-		if (isStacked) {
-			aggregated = aggregateDataStacked(data, metricConfig);
-		} else {
-			aggregated = aggregateDataSimple(data, metricConfig);
+		if (!aggregated || aggregated.length === 0) {
+			console.warn(`No pre-aggregated data found for metric: ${metricConfig.id}`);
+			return;
 		}
 
 		currentAggregatedData = aggregated;
 
+		// Extract province names for Y-axis
 		const yCategories = aggregated.map((d) => d.group);
 
+		// Build stacked series from segments
 		let series = [];
 
-		if (isStacked) {
-			// Create a series for each category (3, 4, 5)
-			[3, 4, 5].forEach((cat) => {
-				const seriesData = aggregated.map((d) => {
-					const catData = d.categories[cat];
-					return {
-						value: catData.value,
-						// Store item IDs for this specific segment for highlighting
-						itemIds: catData.items.map((item) => item[mapConfig.fields.metrics.idField])
-					};
-				});
+		// Get unique category IDs from the data
+		const categoryIds = new Set();
+		aggregated.forEach((d) => {
+			d.segments.forEach((seg) => categoryIds.add(seg.category_id));
+		});
 
-				series.push({
-					name: `Category ${cat}`, // Could use config labels
-					type: 'bar',
-					stack: 'total',
-					data: seriesData,
-					itemStyle: {
-						color: chartConfig.colors[cat] || '#999'
-					},
-					emphasis: {
-						focus: 'series',
-						itemStyle: {
-							opacity: 0.8
-						}
-					}
-				});
+		// Sort categories in descending order (5, 4, 3, ...)
+		const sortedCategories = Array.from(categoryIds).sort((a, b) => b - a);
+
+		// Create a series for each category
+		sortedCategories.forEach((categoryId) => {
+			const seriesData = aggregated.map((d) => {
+				// Find the segment for this category
+				const segment = d.segments.find((seg) => seg.category_id === categoryId);
+
+				if (segment) {
+					return {
+						value: segment.value,
+						itemIds: segment.item_ids
+					};
+				} else {
+					return {
+						value: 0,
+						itemIds: []
+					};
+				}
 			});
-		} else {
-			// Simple Bar
-			const seriesData = aggregated.map((d) => ({
-				value: d.value,
-				itemIds: d.allItemIds
-			}));
+
+			// Get category label from first occurrence
+			const firstSegment = aggregated
+				.flatMap((d) => d.segments)
+				.find((seg) => seg.category_id === categoryId);
 
 			series.push({
+				name: firstSegment?.category || `Category ${categoryId}`,
 				type: 'bar',
+				stack: 'total',
 				data: seriesData,
 				itemStyle: {
-					color: chartConfig.barColor || '#4A90E2'
+					color: chartConfig.colors[categoryId] || '#999'
 				},
 				emphasis: {
+					focus: 'series',
 					itemStyle: {
-						color: chartConfig.highlightColor || '#FFD700'
+						opacity: 0.8
 					}
 				}
 			});
-		}
+		});
 
 		const option = {
 			tooltip: {
@@ -258,7 +131,7 @@
 					let html = `<strong>${params[0].axisValue}</strong><br/>`;
 					params.forEach((p) => {
 						if (p.value > 0) {
-							const val = p.value * 100; // Assuming percentage for stacked
+							const val = p.value * 100;
 							html += `${p.marker} ${p.seriesName}: ${val.toFixed(1)}%<br/>`;
 						}
 					});
@@ -291,10 +164,6 @@
 	}
 
 	function handleExternalHighlight(highlightedIds) {
-		// Highlight bars that contain the highlighted regions
-		// In ECharts, we can use 'highlight' action, but that usually highlights a whole data item.
-		// If multiple bars contain the region (unlikely if grouped by province), we highlight them.
-
 		if (!highlightedIds || highlightedIds.length === 0) {
 			myChart.dispatchAction({
 				type: 'downplay',
@@ -304,32 +173,25 @@
 			return;
 		}
 
-		// Find indices of data items that contain any of the highlighted IDs
-		// Since we have multiple series (if stacked), we need to check all series data.
-
-		// Note: This approach highlights the whole bar stack for the province if any region matches.
-		// Or we could try to highlight specific segments if possible.
-
-		// MapLibre highlight is usually one or more regions.
-		// We want to highlight the Province Bar that contains these regions.
-
+		// Find indices of provinces that contain highlighted census divisions
 		const indicesToHighlight = new Set();
 
-		// We iterate over our local aggregated data to find matches
-		currentAggregatedData.forEach((d, index) => {
-			const hasMatch = d.allItemIds.some(id => highlightedIds.includes(String(id)));
+		currentAggregatedData.forEach((province, index) => {
+			// Check all segments for matching item IDs
+			const hasMatch = province.segments.some((segment) =>
+				segment.item_ids.some((id) => highlightedIds.includes(String(id)))
+			);
 			if (hasMatch) {
 				indicesToHighlight.add(index);
 			}
 		});
 
-		// Dispatch highlight action
-		// We need to know how many series we have
+		// Highlight matching bars across all series
 		const option = myChart.getOption();
 		const seriesCount = option.series.length;
 
 		for (let sIndex = 0; sIndex < seriesCount; sIndex++) {
-			indicesToHighlight.forEach(dataIndex => {
+			indicesToHighlight.forEach((dataIndex) => {
 				myChart.dispatchAction({
 					type: 'highlight',
 					seriesIndex: sIndex,
@@ -340,16 +202,6 @@
 	}
 
 	function handleExternalSelection(regionId) {
-		// Similar to highlight but for selection (maybe different visual?)
-		// The original D3 code turned the selected province bar RED.
-		// We can do this by updating the itemStyle of the specific data item?
-		// Or just use emphasis?
-
-		// For now, let's just ensure it's highlighted/focused.
-		// Since selection implies a persistent state, maybe we should actually update the data config color?
-		// But that's expensive.
-
-		// Let's rely on the highlight logic for now, as ECharts 'select' state is also an option.
 		if (regionId) handleExternalHighlight([regionId]);
 	}
 
@@ -365,8 +217,6 @@
 		// Event Listeners
 		myChart.on('mouseover', (params) => {
 			if (!chartConfig.linkedHighlight) return;
-			// Params contains data which has itemIds
-			// params.data is the raw data object we passed in series
 			const ids = params.data.itemIds;
 			if (ids) {
 				highlightRegions(ids);
@@ -378,8 +228,8 @@
 		});
 
 		// Initial Render
-		if ($filteredMetrics && $currentMetricConfig) {
-			updateChart($filteredMetrics, $currentMetricConfig);
+		if ($currentMetricConfig && aggregatedBars) {
+			updateChart($currentMetricConfig);
 		}
 	});
 
@@ -412,7 +262,7 @@
 
 	.chart {
 		width: 100%;
-		height: 300px; /* Default height */
-		flex: 1;
+		height: 300px;
+		min-height: 300px;
 	}
 </style>

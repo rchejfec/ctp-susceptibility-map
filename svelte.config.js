@@ -10,7 +10,8 @@ strict: false
 }),
 prerender: {
 entries: ['/', '/embed', '/two-column'],  // Explicitly prerender these routes
-handleHttpError: 'warn'
+handleHttpError: 'warn',
+handleUnseenRoutes: 'ignore'  // Ignore routes not linked from entries (like /echarts-full)
 },
 paths: {
 base: '/ctp-susceptibility-map'

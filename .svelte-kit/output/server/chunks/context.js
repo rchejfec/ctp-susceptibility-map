@@ -25,6 +25,15 @@ function deferred() {
   });
   return { promise, resolve, reject };
 }
+function fallback(value, fallback2, lazy = false) {
+  return value === void 0 ? lazy ? (
+    /** @type {() => V} */
+    fallback2()
+  ) : (
+    /** @type {V} */
+    fallback2
+  ) : value;
+}
 function equals(value) {
   return value === this.v;
 }
@@ -1857,6 +1866,7 @@ export {
   flushSync as a4,
   mutable_source as a5,
   setContext as a6,
+  fallback as a7,
   HYDRATION_END as b,
   set_ssr_context as c,
   ssr_context as d,
